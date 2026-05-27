@@ -172,16 +172,18 @@ def display_matrix_comparison(df: pd.DataFrame):
 def recommend_movies(user, user_item_matrix, items, user_map, top_n=5, n_similar=20):
     start_time = time.time()
 
+    # Nếu user chưa có trong dữ liệu thì không thể sinh gợi ý.
     if user not in user_map:
         return [], 0.0
     uid = user_map[user]
     user_vec = user_item_matrix.getrow(uid)
 
+    # Tính độ tương đồng giữa user hiện tại và toàn bộ user khác.
     sims = cosine_similarity(user_vec, user_item_matrix).flatten()
     sims[uid] = 0.0
     top_users = sims.argsort()[::-1][:n_similar]
 
-    # Gom các item ứng viên từ những user giống nhất
+    # Gom điểm cho các item mà những user giống nhất đã thích.
     candidate_scores = {}
     for other_idx in top_users:
         sim = sims[other_idx]
@@ -192,9 +194,11 @@ def recommend_movies(user, user_item_matrix, items, user_map, top_n=5, n_similar
                 continue
             candidate_scores[item_idx] = candidate_scores.get(item_idx, 0.0) + sim
 
+    # Chỉ giữ lại các item mà user hiện tại chưa xem/chưa đánh giá.
     user_row = user_item_matrix.getrow(uid).toarray().flatten()
     unseen = [i for i, v in enumerate(user_row) if v == 0]
 
+    # Sắp xếp theo điểm gợi ý giảm dần và lấy top N phim.
     ranked = sorted(
         ((idx, score) for idx, score in candidate_scores.items() if idx in unseen),
         key=lambda x: x[1],
@@ -216,31 +220,40 @@ def recommend_movies_item_item(
 ):
     start_time = time.time()
 
+    # Nếu user chưa có trong dữ liệu thì không thể sinh gợi ý.
     if user not in user_map:
         return [], 0.0
 
     uid = user_map[user]
     user_row = user_item_matrix.getrow(uid).toarray().flatten()
+
+    # Lấy các item mà user đã thích để làm “seed” cho gợi ý item-item.
     liked_items = [idx for idx, rating in enumerate(user_row) if rating >= min_rating]
     if not liked_items:
         return [], 0.0
 
+    # Chuyển ma trận user-item sang item-user để so sánh mức tương đồng giữa các item.
     item_item_matrix = user_item_matrix.T.tocsr()
     candidate_scores = {}
 
     for item_idx in liked_items:
         item_vec = item_item_matrix.getrow(item_idx)
+
+        # Tìm các item giống nhất với item mà user đã thích.
         sims = cosine_similarity(item_vec, item_item_matrix).flatten()
         sims[item_idx] = 0.0
 
         top_item_indices = sims.argsort()[::-1][:n_similar]
         for other_idx in top_item_indices:
             sim = sims[other_idx]
+            # Cộng dồn điểm theo độ giống và điểm rating gốc của user.
             candidate_scores[other_idx] = (
                 candidate_scores.get(other_idx, 0.0) + sim * user_row[item_idx]
             )
 
+    # Chỉ đề xuất item user chưa từng đánh giá.
     unseen = [i for i, rating in enumerate(user_row) if rating == 0]
+    # Xếp hạng theo điểm tổng hợp và lấy top N kết quả tốt nhất.
     ranked = sorted(
         ((idx, score) for idx, score in candidate_scores.items() if idx in unseen),
         key=lambda x: x[1],
@@ -266,36 +279,45 @@ def recommend_movies_content_based(
 ):
     start_time = time.time()
 
+    # Lấy danh sách phim user đã thích theo ngưỡng rating tối thiểu.
     liked_movies = user_history_df[
         (user_history_df["user"] == user) & (user_history_df["rating"] >= min_rating)
     ]["item"].tolist()
 
+    # Nếu user chưa từng thích phim nào thì không có tín hiệu để xây dựng hồ sơ.
     if not liked_movies:
         return [], 0.0
 
+    # Tìm các chỉ số tương ứng trong movies_df để lấy vector thể loại.
     liked_indices = []
     for movie in liked_movies:
         if movie in movies_df["title"].values:
             idx = movies_df[movies_df["title"] == movie].index[0]
             liked_indices.append(idx)
 
+    # Nếu không map được phim nào sang dữ liệu phim thì dừng lại.
     if not liked_indices:
         return [], 0.0
 
+    # Lấy các vector thể loại của phim đã thích và tính “hồ sơ” trung bình của user.
     liked_genre_vecs = genre_matrix[liked_indices]
     avg_profile = liked_genre_vecs.mean(axis=0)
     avg_profile = np.asarray(avg_profile).flatten()
 
+    # Tính độ tương đồng giữa hồ sơ user và toàn bộ phim trong không gian thể loại.
     sims = cosine_similarity([avg_profile], genre_matrix).flatten()
 
+    # Sắp xếp phim theo độ giống giảm dần.
     ranked_indices = sims.argsort()[::-1]
     recommendations = []
 
+    # Chỉ lấy các phim chưa nằm trong danh sách phim user đã thích.
     for idx in ranked_indices:
         movie_title = movies_df.iloc[idx]["title"]
         if movie_title not in liked_movies and len(recommendations) < top_n:
             recommendations.append(movie_title)
 
+    # Trả về danh sách gợi ý cùng thời gian xử lý.
     elapsed = time.time() - start_time
     return recommendations, elapsed
 
